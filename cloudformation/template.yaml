@@ -6,6 +6,7 @@ Resources:
   TestBucket:
     Type: AWS::S3::Bucket
     Properties:
+      BucketName: !Sub '${AWS::StackName}-${AWS::AccountId}-${AWS::Region}'
       VersioningConfiguration:
         Status: Enabled
       BucketEncryption:
@@ -22,4 +23,3 @@ Outputs:
   BucketName:
     Description: Name of the test S3 bucket
     Value: !Ref TestBucket
-

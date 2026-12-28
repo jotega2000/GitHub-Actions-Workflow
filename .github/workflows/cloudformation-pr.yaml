@@ -1,0 +1,71 @@
+name: CloudFormation Pull Request Test
+
+on:
+  pull_request:
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+    paths:
+      - 'cloudformation/**'
+      - '.github/workflows/cloudformation-pr.yaml'
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  test-cloudformation:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      AWS_REGION: us-east-2
+      STACK_NAME: github-pr-test-${{ github.run_id }}-${{ github.run_attempt }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials using OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::909392366817:role/GitHubActionsCloudFormationRole
+          aws-region: us-east-2
+
+      - name: Verify AWS identity
+        run: aws sts get-caller-identity
+
+      - name: Validate CloudFormation template
+        run: |
+          aws cloudformation validate-template \
+            --template-body file://cloudformation/template.yaml
+
+      - name: Create temporary test stack
+        id: create-stack
+        run: |
+          aws cloudformation create-stack \
+            --stack-name "$STACK_NAME" \
+            --template-body file://cloudformation/template.yaml
+
+      - name: Wait for stack creation
+        run: |
+          aws cloudformation wait stack-create-complete \
+            --stack-name "$STACK_NAME"
+
+      - name: Verify stack resources
+        run: |
+          aws cloudformation describe-stack-resources \
+            --stack-name "$STACK_NAME"
+
+      - name: Delete temporary test stack
+        if: always() && steps.create-stack.outcome == 'success'
+        run: |
+          aws cloudformation delete-stack \
+            --stack-name "$STACK_NAME"
+
+          aws cloudformation wait stack-delete-complete \
+            --stack-name "$STACK_NAME"
