@@ -16,6 +16,7 @@ on:
 permissions:
   contents: read
   id-token: write
+  pull-requests: write
 
 jobs:
   test-cloudformation:
@@ -94,6 +95,7 @@ jobs:
             --stack-name "$STACK_NAME"
 
       - name: Delete temporary test stack
+        id: delete-stack
         if: always() && steps.create-stack.outcome == 'success'
         run: |
           aws cloudformation delete-stack \
@@ -101,3 +103,44 @@ jobs:
 
           aws cloudformation wait stack-delete-complete \
             --stack-name "$STACK_NAME"
+
+      - name: Comment on the PR
+        if: always()
+        uses: actions/github-script@v8
+        env:
+          TEST_STATUS: ${{ job.status }}
+          CLEANUP_STATUS: ${{ steps.delete-stack.outcome }}
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const status = process.env.TEST_STATUS;
+            const stackName = process.env.STACK_NAME;
+            const cleanup = process.env.CLEANUP_STATUS;
+            const passed = status === 'success';
+
+            const body = [
+              '## CloudFormation Pull Request Test',
+              '',
+              passed
+                ? 'âœ… All CloudFormation test steps passed.'
+                : 'âŒ CloudFormation testing did not complete successfully.',
+              '',
+              `- **Workflow status:** ${status}`,
+              `- **Test stack name:** ${stackName}`,
+              `- **AWS region:** ${process.env.AWS_REGION}`,
+              '- **Authentication method:** AWS OIDC',
+              `- **Stack cleanup status:** ${cleanup}`,
+              '',
+              cleanup === 'success'
+                ? 'Temporary infrastructure was successfully deleted.'
+                : 'Review the workflow logs and verify stack cleanup if necessary.',
+              '',
+              `[View workflow logs](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})`
+            ].join('\n');
+
+            await github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: body
+            });
