@@ -1,0 +1,177 @@
+
+name: CloudFormation Pull Request Test
+
+on:
+  pull_request:
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - closed
+    paths:
+      - 'cloudformation/**'
+      - '.github/workflows/cloudformation-pr.yaml'
+
+permissions:
+  contents: read
+  id-token: write
+  pull-requests: write
+
+concurrency:
+  group: cloudformation-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-2
+  STACK_NAME: github-pr-test-${{ github.event.pull_request.number }}
+
+jobs:
+  test-cloudformation:
+    if: |
+      github.event.action != 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials using OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::909392366817:role/GitHubActionsCloudFormationRole
+          aws-region: us-east-2
+
+      - name: Verify AWS identity
+        run: aws sts get-caller-identity
+
+      - name: Validate CloudFormation template
+        run: |
+          aws cloudformation validate-template \
+            --template-body file://cloudformation/template.yaml
+
+      - name: Deploy temporary test stack
+        id: deploy-stack
+        run: |
+          aws cloudformation deploy \
+            --stack-name "$STACK_NAME" \
+            --template-file cloudformation/template.yaml \
+            --no-fail-on-empty-changeset
+
+      - name: Verify stack resources
+        run: |
+          aws cloudformation describe-stack-resources \
+            --stack-name "$STACK_NAME"
+
+      - name: Comment on the PR
+        if: always()
+        uses: actions/github-script@v8
+        env:
+          TEST_STATUS: ${{ job.status }}
+          DEPLOY_STATUS: ${{ steps.deploy-stack.outcome }}
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const status = process.env.TEST_STATUS;
+            const stackName = process.env.STACK_NAME;
+            const deployment = process.env.DEPLOY_STATUS;
+            const passed = status === 'success';
+
+            const body = [
+              '## CloudFormation Pull Request Test',
+              '',
+              passed
+                ? 'SUCCESS: All CloudFormation test steps passed.'
+                : 'FAILED: CloudFormation testing did not complete successfully.',
+              '',
+              '- **Workflow status:** ' + status,
+              '- **Test stack name:** ' + stackName,
+              '- **AWS region:** ' + process.env.AWS_REGION,
+              '- **Authentication method:** AWS OIDC',
+              '- **Deployment status:** ' + deployment,
+              '',
+              passed
+                ? 'Temporary infrastructure is available for testing until the pull request is closed or merged.'
+                : 'Review the workflow logs and verify the stack status.',
+              '',
+              '[View workflow logs](' + context.serverUrl + '/' +
+                context.repo.owner + '/' + context.repo.repo +
+                '/actions/runs/' + context.runId + ')'
+            ].join('\n');
+
+            await github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: body
+            });
+
+  cleanup-cloudformation:
+    if: |
+      github.event.action == 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Configure AWS credentials using OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::909392366817:role/GitHubActionsCloudFormationRole
+          aws-region: us-east-2
+
+      - name: Verify AWS identity
+        run: aws sts get-caller-identity
+
+      - name: Delete temporary test stack
+        id: delete-stack
+        run: |
+          aws cloudformation delete-stack \
+            --stack-name "$STACK_NAME"
+
+          aws cloudformation wait stack-delete-complete \
+            --stack-name "$STACK_NAME"
+
+      - name: Comment on cleanup status
+        if: always()
+        uses: actions/github-script@v8
+        env:
+          CLEANUP_STATUS: ${{ steps.delete-stack.outcome }}
+          WORKFLOW_STATUS: ${{ job.status }}
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const cleanup = process.env.CLEANUP_STATUS;
+            const stackName = process.env.STACK_NAME;
+            const status = process.env.WORKFLOW_STATUS;
+            const merged = context.payload.pull_request.merged;
+
+            const body = [
+              '## CloudFormation Stack Cleanup',
+              '',
+              '- **Pull request status:** ' + (merged ? 'Merged' : 'Closed'),
+              '- **Stack name:** ' + stackName,
+              '- **AWS region:** ' + process.env.AWS_REGION,
+              '- **Workflow status:** ' + status,
+              '- **Cleanup status:** ' + cleanup,
+              '',
+              cleanup === 'success'
+                ? 'SUCCESS: Temporary CloudFormation infrastructure has been deleted.'
+                : 'FAILED: Review the workflow logs and verify AWS stack cleanup.',
+              '',
+              '[View workflow logs](' + context.serverUrl + '/' +
+                context.repo.owner + '/' + context.repo.repo +
+                '/actions/runs/' + context.runId + ')'
+            ].join('\n');
+
+            await github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: body
+            });

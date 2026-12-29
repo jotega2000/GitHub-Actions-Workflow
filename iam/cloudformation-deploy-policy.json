@@ -1,0 +1,42 @@
+{
+    "Version": "2012-10-17",
+    "Statement": [
+        {
+            "Sid": "ValidateCloudFormationTemplate",
+            "Effect": "Allow",
+            "Action": "cloudformation:ValidateTemplate",
+            "Resource": "*"
+        },
+        {
+            "Sid": "ManageTemporaryTestStacks",
+            "Effect": "Allow",
+            "Action": [
+                "cloudformation:CreateStack",
+                "cloudformation:DescribeStacks",
+                "cloudformation:DescribeStackEvents",
+                "cloudformation:DescribeStackResources",
+                "cloudformation:DeleteStack"
+            ],
+            "Resource": "arn:aws:cloudformation:us-east-2:909392366817:stack/github-pr-test-*/*"
+        },
+        {
+            "Sid": "ManageTemporaryS3Buckets",
+            "Effect": "Allow",
+            "Action": [
+                "s3:CreateBucket",
+                "s3:DeleteBucket",
+                "s3:GetBucketLocation",
+                "s3:ListBucket",
+                "s3:GetBucketVersioning",
+                "s3:PutBucketVersioning",
+                "s3:GetEncryptionConfiguration",
+                "s3:PutEncryptionConfiguration",
+                "s3:GetBucketPublicAccessBlock",
+                "s3:PutBucketPublicAccessBlock",
+                "s3:GetBucketTagging",
+                "s3:PutBucketTagging"
+            ],
+            "Resource": "arn:aws:s3:::github-pr-test-*"
+        }
+    ]
+}
